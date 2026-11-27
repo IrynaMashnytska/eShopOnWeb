@@ -1,0 +1,49 @@
+name: Build and push container images
+
+# Pushing :latest to ACR fires the registry webhooks (see infra/main.bicep), which make each App Service pull the new image.
+on:
+  push:
+    branches: [ master ]
+    paths:
+      - 'src/**'
+      - 'Directory.Packages.props'
+      - 'global.json'
+      - '.github/workflows/containers.yml'
+  workflow_dispatch:
+
+env:
+  ACR_NAME: acreshopm5kfjb
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: dotnet test tests/UnitTests/UnitTests.csproj
+      - run: dotnet test tests/FunctionalTests/FunctionalTests.csproj
+
+  push:
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - image: eshopwebmvc
+            dockerfile: src/Web/Dockerfile
+          - image: eshoppublicapi
+            dockerfile: src/PublicApi/Dockerfile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+      - run: az acr login --name ${{ env.ACR_NAME }}
+      - name: Build and push
+        run: |
+          IMAGE=${{ env.ACR_NAME }}.azurecr.io/${{ matrix.image }}
+          docker build -f ${{ matrix.dockerfile }} -t $IMAGE:${{ github.sha }} -t $IMAGE:latest .
+          docker push $IMAGE:${{ github.sha }}
+          docker push $IMAGE:latest

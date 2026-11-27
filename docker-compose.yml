@@ -1,25 +1,34 @@
-version: '3.4'
-
+# Local run:   docker compose up --build
+# Web:         http://localhost:5106
+# Public API:  http://localhost:5200/swagger
+# Push images: DOCKER_REGISTRY=<registry>.azurecr.io/ docker compose build && docker compose push
 services:
   eshopwebmvc:
-    image: ${DOCKER_REGISTRY-}eshopwebmvc
+    image: ${DOCKER_REGISTRY-}eshopwebmvc:${TAG:-latest}
     build:
       context: .
       dockerfile: src/Web/Dockerfile
     depends_on:
-      - "sqlserver"
+      sqlserver:
+        condition: service_healthy
   eshoppublicapi:
-    image: ${DOCKER_REGISTRY-}eshoppublicapi
+    image: ${DOCKER_REGISTRY-}eshoppublicapi:${TAG:-latest}
     build:
       context: .
       dockerfile: src/PublicApi/Dockerfile
     depends_on:
-      - "sqlserver"
+      sqlserver:
+        condition: service_healthy
   sqlserver:
-    image: mcr.microsoft.com/azure-sql-edge
+    image: mcr.microsoft.com/mssql/server:2022-latest
     ports:
       - "1433:1433"
     environment:
-      - SA_PASSWORD=@someThingComplicated1234
+      - MSSQL_SA_PASSWORD=@someThingComplicated1234
       - ACCEPT_EULA=Y
-
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q \"SELECT 1\" || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s

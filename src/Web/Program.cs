@@ -124,8 +124,11 @@ app.Logger.LogInformation("App created...");
 
 app.Logger.LogInformation("Seeding Database...");
 
-using (var scope = app.Services.CreateScope())
+// Azure SQL serverless auto-pauses and resets the first connections while it resumes, so retry before giving up.
+const int maxSeedAttempts = 4;
+for (var attempt = 1; attempt <= maxSeedAttempts; attempt++)
 {
+    using var scope = app.Services.CreateScope();
     var scopedProvider = scope.ServiceProvider;
     try
     {
@@ -136,6 +139,12 @@ using (var scope = app.Services.CreateScope())
         var roleManager = scopedProvider.GetRequiredService<RoleManager<IdentityRole>>();
         var identityContext = scopedProvider.GetRequiredService<AppIdentityDbContext>();
         await AppIdentityDbContextSeed.SeedAsync(identityContext, userManager, roleManager);
+        break;
+    }
+    catch (Exception ex) when (attempt < maxSeedAttempts)
+    {
+        app.Logger.LogWarning(ex, "Seeding the DB failed (attempt {Attempt} of {Max}); retrying.", attempt, maxSeedAttempts);
+        await Task.Delay(TimeSpan.FromSeconds(10));
     }
     catch (Exception ex)
     {
@@ -193,6 +202,21 @@ else
 }
 
 app.UseHttpsRedirection();
+
+// The admin UI is a WebAssembly app running in the browser, so it cannot read server configuration. It loads
+// appsettings.{environment}.json on startup; serve that file from this app's baseUrls so one image works everywhere.
+// BlazorAdmin/wwwroot must contain a file for the environment (even a placeholder) or the browser never requests it.
+var adminSettingsPath = $"/appsettings.{app.Environment.EnvironmentName}.json";
+app.Use(async (context, next) =>
+{
+    if (context.Request.Path.Equals(adminSettingsPath, StringComparison.OrdinalIgnoreCase))
+    {
+        await context.Response.WriteAsJsonAsync(new { baseUrls = new { apiBase = baseUrlConfig!.ApiBase, webBase = baseUrlConfig.WebBase } });
+        return;
+    }
+    await next();
+});
+
 app.UseBlazorFrameworkFiles();
 app.UseStaticFiles();
 app.UseRouting();

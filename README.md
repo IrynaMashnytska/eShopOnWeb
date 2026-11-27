@@ -44,53 +44,44 @@ The goal for this sample is to demonstrate some of the principles and patterns d
 - Development Process for Azure-Hosted ASP.NET Core Apps
 - Azure Hosting Recommendations for ASP.NET Core Web Apps
 
-## Running the sample using Azd template
+## Deploying to Azure (containers on App Service)
 
 The store's home page should look like this:
 
 ![eShopOnWeb home page screenshot](https://user-images.githubusercontent.com/782127/88414268-92d83a00-cdaa-11ea-9b4c-db67d95be039.png)
 
-The Azure Developer CLI (`azd`) is a developer-centric command-line interface (CLI) tool for creating Azure applications.
+Web and Public API run as containers on one Linux App Service plan (F1 free tier), pulled from Azure Container Registry. The data lives in one Azure SQL database (free offer). `infra/main.bicep` creates everything, including the ACR webhooks that redeploy an app whenever its `:latest` image is pushed.
 
-You need to install it before running and deploying with Azure Developer CLI.
+```bash
+az group create -n rg-eshop-containers -l westeurope
+az deployment group create -g rg-eshop-containers -f infra/main.bicep -p sqlAdminPassword=<password>
 
-### Windows
+# build and push (ACR name is in the deployment outputs)
+az acr login -n <acr> -g rg-eshop-containers
+DOCKER_REGISTRY=<acr>.azurecr.io/ docker compose build
+DOCKER_REGISTRY=<acr>.azurecr.io/ docker compose push
 
-```powershell
-powershell -ex AllSigned -c "Invoke-RestMethod 'https://aka.ms/install-azd.ps1' | Invoke-Expression"
+# smoke test: login, basket, checkout, admin API
+scripts/smoke-test.sh https://<web>.azurewebsites.net https://<api>.azurewebsites.net
+
+# container logs
+az webapp log tail -g rg-eshop-containers -n <web>
 ```
 
-### Linux/MacOS
+F1 limits to keep in mind: no Always On (the apps sleep after ~20 minutes idle and the first request takes 30-60 s, longer when the serverless database has auto-paused), 60 CPU minutes/day per app, 1 GB RAM. Sign-in uses the sample users from the seed data (`demouser@microsoft.com` / `admin@microsoft.com`, password `Pass@word1`).
 
-```
-curl -fsSL https://aka.ms/install-azd.sh | bash
-```
+The `.github/workflows/containers.yml` workflow runs the tests, then builds and pushes both images on every push to `master`. It needs an `AZURE_CREDENTIALS` secret.
 
-And you can also install with package managers, like winget, choco, and brew. For more details, you can follow the documentation: https://aka.ms/azure-dev/install.
+### Alternatives to App Service
 
-After logging in with the following command, you will be able to use the azd cli to quickly provision and deploy the application.
-
-```
-azd auth login
-```
-
-Then, execute the `azd init` command to initialize the environment.
-```
-azd init -t dotnet-architecture/eShopOnWeb 
-```
-
-Run `azd up` to provision all the resources to Azure and deploy the code to those resources.
-```
-azd up 
-```
-
-According to the prompt, enter an `env name`, and select `subscription` and `location`, these are the necessary parameters when you create resources. Wait a moment for the resource deployment to complete, click the web endpoint and you will see the home page.
-
-**Notes:**
-1. Considering security, we store its related data (id, password) in the **Azure Key Vault** when we create the database, and obtain it from the Key Vault when we use it. This is different from directly deploying applications locally.
-2. The resource group name created in azure portal will be **rg-{env name}**.
-
-You can also run the sample directly locally (See below).
+| Option | Fits when | Trade-off |
+| --- | --- | --- |
+| Azure Container Apps | Containers with scale-to-zero, revisions and Dapr/KEDA, no cluster to run | Two apps need ingress/CORS wiring; consumption pricing instead of a free plan |
+| AKS | Many services, service mesh, custom networking, existing Kubernetes skills | Most operational overhead; a cluster for two containers is overkill |
+| Azure Container Instances | Short-lived or demo runs | No built-in TLS, scaling or deployment slots |
+| VM with Docker Compose | Full control, same `docker-compose.yml` as local | You patch, secure and back up the VM yourself |
+| App Service without containers (zip/Run-from-package) | Simplest .NET hosting, no registry | Not portable; build and runtime are tied to the platform image |
+| Azure Static Web Apps + Functions | Only if the admin UI is split from the MVC site | Needs a re-architecture; the MVC/Identity site does not fit |
 
 ## Running the sample locally
 Most of the site's functionality works with just the web application running. However, the site's Admin page relies on Blazor WebAssembly running in the browser, and it must communicate with the server using the site's PublicApi web application. You'll need to also run this project. You can configure Visual Studio to start multiple projects, or just go to the PublicApi folder in a terminal window and run `dotnet run` from there. After that from the Web folder you should run `dotnet run --launch-profile Web`. Now you should be able to browse to `https://localhost:5001/`. The admin part in Blazor is accessible to `https://localhost:5001/admin`  
@@ -156,8 +147,7 @@ Learn more about using the dev container in its [readme](/.devcontainer/devconta
 You can run the Web sample by running these commands from the root folder (where the .sln file is located):
 
 ```
-docker-compose build
-docker-compose up
+docker compose up --build
 ```
 
 You should be able to make requests to localhost:5106 for the Web project, and localhost:5200 for the Public API project once these commands complete. If you have any problems, especially with login, try from a new guest or incognito browser instance.
