@@ -1,0 +1,49 @@
+name: Deploy Azure infrastructure
+
+# Creates or updates every Azure resource from infra/main.bicep (ACR, App Service, SQL, Service Bus,
+# Storage, Function App, Logic App, email). Re-running it is safe.
+on:
+  push:
+    branches: [ master ]
+    paths:
+      - 'infra/**'
+      - '.github/workflows/infra.yml'
+  workflow_dispatch:
+
+env:
+  RESOURCE_GROUP: rg-eshop-containers
+  LOCATION: westeurope
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Register resource providers
+        run: |
+          for p in Microsoft.ContainerRegistry Microsoft.ServiceBus Microsoft.Logic Microsoft.Communication Microsoft.Web Microsoft.Sql Microsoft.Storage Microsoft.Insights Microsoft.OperationalInsights; do
+            az provider register --namespace $p --wait
+          done
+
+      - name: Create resource group
+        run: az group create -n ${{ env.RESOURCE_GROUP }} -l ${{ env.LOCATION }} -o none
+
+      - name: Deploy Bicep
+        id: deploy
+        run: |
+          az deployment group create \
+            --name eshop-infra-${{ github.run_number }} \
+            --resource-group ${{ env.RESOURCE_GROUP }} \
+            --template-file infra/main.bicep \
+            --parameters sqlAdminPassword='${{ secrets.SQL_ADMIN_PASSWORD }}' fallbackEmail='${{ secrets.FALLBACK_EMAIL }}'
+
+      - name: Summary
+        run: |
+          az deployment group show -g ${{ env.RESOURCE_GROUP }} -n eshop-infra-${{ github.run_number }} \
+            --query "properties.outputs.{web:webUrl.value,api:apiUrl.value,acr:acrName.value,function:functionAppName.value,serviceBus:serviceBusNamespace.value,storage:storageAccountName.value}" -o json \
+            | tee -a $GITHUB_STEP_SUMMARY

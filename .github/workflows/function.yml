@@ -1,0 +1,32 @@
+name: Deploy OrderItemsReserver function
+
+on:
+  push:
+    branches: [ master ]
+    paths:
+      - 'Azure.Functions.Worker/**'
+      - '.github/workflows/function.yml'
+  workflow_dispatch:
+
+env:
+  RESOURCE_GROUP: rg-eshop-containers
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Publish
+        run: dotnet publish Azure.Functions.Worker/OrderItemsReserver.csproj -c Release -o ./publish
+      - run: cd publish && zip -r ../function.zip .
+      - uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+      - name: Find function app
+        id: app
+        run: echo "name=$(az functionapp list -g ${{ env.RESOURCE_GROUP }} --query "[?starts_with(name,'func-eshop-orders')].name | [0]" -o tsv)" >> $GITHUB_OUTPUT
+      - name: Deploy
+        run: az functionapp deployment source config-zip -g ${{ env.RESOURCE_GROUP }} -n ${{ steps.app.outputs.name }} --src function.zip

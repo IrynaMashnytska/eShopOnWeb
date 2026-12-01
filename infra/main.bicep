@@ -25,10 +25,14 @@ param webImage string = 'eshopwebmvc'
 param apiImage string = 'eshoppublicapi'
 param imageTag string = 'latest'
 
+@description('Receives the fallback email when an order file cannot be uploaded')
+param fallbackEmail string
+
 var acrName = 'acreshop${suffix}'
 var webAppName = 'eshop-web-${suffix}'
 var apiAppName = 'eshop-api-${suffix}'
 var sqlServerName = 'sql-eshop-${suffix}'
+var serviceBusName = 'sb-eshop-${suffix}'
 var databaseName = 'eshop'
 
 // Derived from names (not resource outputs) because the apps reference each other: Web needs the API URL
@@ -118,6 +122,9 @@ var commonSettings = [
   { name: 'UseOnlyInMemoryDatabase', value: 'false' }
   { name: 'baseUrls__webBase', value: webUrl }
   { name: 'baseUrls__apiBase', value: apiUrl }
+  // Web sends order messages with its managed identity (no connection string); see modules/orders.bicep
+  { name: 'OrderReservations__FullyQualifiedNamespace', value: '${serviceBusName}.servicebus.windows.net' }
+  { name: 'OrderReservations__QueueName', value: 'order-reservations' }
 ]
 
 resource webApp 'Microsoft.Web/sites@2023-12-01' = {
@@ -259,3 +266,20 @@ output webAppName string = webApp.name
 output apiAppName string = apiApp.name
 output webUrl string = 'https://${webApp.properties.defaultHostName}'
 output apiUrl string = 'https://${apiApp.properties.defaultHostName}'
+
+module orders 'modules/orders.bicep' = {
+  name: 'deploy-orders'
+  params: {
+    location: location
+    suffix: suffix
+    serviceBusName: serviceBusName
+    webPrincipalId: webApp.identity.principalId
+    fallbackEmail: fallbackEmail
+  }
+}
+
+output serviceBusNamespace string = orders.outputs.serviceBusNamespace
+output storageAccountName string = orders.outputs.storageAccountName
+output functionAppName string = orders.outputs.functionAppName
+output logicAppName string = orders.outputs.logicAppName
+output emailSenderAddress string = orders.outputs.senderAddress
