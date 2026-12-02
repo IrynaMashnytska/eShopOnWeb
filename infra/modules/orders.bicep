@@ -7,8 +7,6 @@ param location string
 param suffix string
 param tags object = {}
 
-@description('Principal ID of the Web app managed identity; it sends the order messages')
-param webPrincipalId string
 
 @description('Where the fallback emails go')
 param fallbackEmail string
@@ -24,9 +22,6 @@ var logicAppName = 'logic-eshop-orderfallback-${suffix}'
 var emailServiceName = 'email-eshop-${suffix}'
 var communicationName = 'acs-eshop-${suffix}'
 
-var serviceBusSenderRole = '69a216fc-b8fb-44d8-bc22-1f3c2cd27a39'
-var serviceBusReceiverRole = '4f6d3b9b-027b-4f4c-9142-0e5a2a2247e0'
-var emailOwnerRole = '09976791-48a7-449e-bb21-39d1a415f350'
 
 // ---------- Service Bus ----------
 // A queue, not Event Grid or Event Hub: one consumer, each order must be processed once, and failures need
@@ -50,26 +45,6 @@ resource queue 'Microsoft.ServiceBus/namespaces/queues@2022-10-01-preview' = {
     maxDeliveryCount: 5
     defaultMessageTimeToLive: 'P1D'
     deadLetteringOnMessageExpiration: true
-  }
-}
-
-resource webSender 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  scope: serviceBus
-  name: guid(serviceBus.id, webPrincipalId, serviceBusSenderRole)
-  properties: {
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', serviceBusSenderRole)
-    principalId: webPrincipalId
-    principalType: 'ServicePrincipal'
-  }
-}
-
-resource functionReceiver 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  scope: serviceBus
-  name: guid(serviceBus.id, functionApp.id, serviceBusReceiverRole)
-  properties: {
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', serviceBusReceiverRole)
-    principalId: functionApp.identity.principalId
-    principalType: 'ServicePrincipal'
   }
 }
 
@@ -197,16 +172,6 @@ resource logicApp 'Microsoft.Logic/workflows@2019-05-01' = {
         }
       }
     }
-  }
-}
-
-resource logicEmailAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  scope: communication
-  name: guid(communication.id, logicApp.id, emailOwnerRole)
-  properties: {
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', emailOwnerRole)
-    principalId: logicApp.identity.principalId
-    principalType: 'ServicePrincipal'
   }
 }
 

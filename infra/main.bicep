@@ -43,7 +43,6 @@ var apiUrl = 'https://${apiAppName}.azurewebsites.net/api/'
 // Both EF contexts (catalog and identity) use the one free database: each applies its own migrations.
 var sqlConnection = 'Server=tcp:${sqlServer.properties.fullyQualifiedDomainName},1433;Initial Catalog=${databaseName};User ID=${sqlAdminLogin};Password=${sqlAdminPassword};Encrypt=True;TrustServerCertificate=False;Connection Timeout=60;'
 
-var acrPullRoleId = '7f951dda-4ed3-4680-a7ca-43fe172d538d'
 
 resource acr 'Microsoft.ContainerRegistry/registries@2023-07-01' = {
   name: acrName
@@ -212,26 +211,12 @@ resource apiScmPolicy 'Microsoft.Web/sites/basicPublishingCredentialsPolicies@20
   properties: { allow: true }
 }
 
-// Let each app's managed identity pull from the registry (no registry password stored anywhere)
-resource webAcrPull 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  scope: acr
-  name: guid(acr.id, webApp.id, acrPullRoleId)
-  properties: {
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', acrPullRoleId)
-    principalId: webApp.identity.principalId
-    principalType: 'ServicePrincipal'
-  }
-}
-
-resource apiAcrPull 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  scope: acr
-  name: guid(acr.id, apiApp.id, acrPullRoleId)
-  properties: {
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', acrPullRoleId)
-    principalId: apiApp.identity.principalId
-    principalType: 'ServicePrincipal'
-  }
-}
+// Role assignments are NOT created here: the pipeline identity has Contributor, which cannot write them.
+// After the first deployment, assign these once in the portal (resource -> Access control (IAM)):
+//   AcrPull                                 -> web app and API app managed identities, on the registry
+//   Azure Service Bus Data Sender           -> web app managed identity, on the Service Bus namespace
+//   Azure Service Bus Data Receiver         -> function app managed identity, on the Service Bus namespace
+//   Communication and Email Service Owner   -> Logic App managed identity, on the Communication Service
 
 // Continuous deployment: a push of <image>:<tag> to ACR calls the app's Kudu webhook, which pulls and restarts it
 resource webWebhook 'Microsoft.ContainerRegistry/registries/webhooks@2023-07-01' = {
@@ -273,7 +258,6 @@ module orders 'modules/orders.bicep' = {
     location: location
     suffix: suffix
     serviceBusName: serviceBusName
-    webPrincipalId: webApp.identity.principalId
     fallbackEmail: fallbackEmail
   }
 }
